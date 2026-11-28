@@ -3,6 +3,9 @@
 TrainValEngine, TrainOnlyEngine, and FindLrEngine inherit this mixin.
 Failed-claim cleanup is the retry path. It is not resume: drop_pair,
 delete the artifacts Directory completely, Logger.cleanup.
+
+get_callbacks is the one non-identity getter here: every engine inherits the
+same empty default, and fit-running engines pass it to fit(extra_callbacks=...).
 """
 
 from __future__ import annotations
@@ -11,6 +14,8 @@ import shutil
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
+
+import lightning as L
 
 from dl_toolbox.base.file_management.directory import (
     Directory,
@@ -221,6 +226,16 @@ class RunOccupancy(ABC):
     @abstractmethod
     def get_logger(self) -> Logger:
         raise NotImplementedError
+
+    def get_callbacks(self) -> tuple[L.Callback, ...]:
+        """Project Lightning callbacks for fit. None by default.
+
+        Not abstract: a concrete engine overrides it only to add behaviour the
+        toolbox does not own (a timing probe, for example). fit() places these
+        before its own callbacks and rejects Checkpoint / EarlyStopping.
+        Engines that do not run a Lightning fit ignore it.
+        """
+        return ()
 
 
 def parse_force(value: object) -> str:

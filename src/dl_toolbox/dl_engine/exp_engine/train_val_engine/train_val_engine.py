@@ -78,6 +78,7 @@ class TrainValEngine(RunOccupancy):
                 checkpointer=checkpointer,
                 logger=self.get_logger(),
                 run_log=self.get_run_log(),
+                extra_callbacks=self.get_callbacks(),
             )
         except BaseException:
             if self._claimed:

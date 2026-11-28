@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import lightning as L
 import pytest
 
 from dl_toolbox.base.hashing.hash_manager import HashManager
@@ -17,6 +18,7 @@ from tests.dl_engine.exp_engine.find_lr_engine.support import (
     find_engine,
     find_lr_payload,
 )
+from tests.dl_engine.runs.support import RecordingLogger
 from tests.dl_engine.exp_engine.support import (
     LinearBinaryExperiment,
     cpu_fit_payload,
@@ -162,3 +164,35 @@ def test_failed_find_cleans_occupancy(
     assert not engine.get_artifacts_directory().path.exists()
     assert not run_dir.exists()
     assert _pair_state(engine) == HashManager.BOTH_FREE
+
+
+def test_get_callbacks_defaults_to_empty_and_reaches_fit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = scaffold_project(tmp_path, name="proj_cb", backend="tensorboard")
+    recipe = write_recipe(
+        root,
+        relative_path="run_recipes/cb.json",
+        payload=cpu_fit_payload(name="cb", run_group=[], seed=1),
+    )
+    engine = _fit_engine(
+        root, project_name="proj_cb", recipe=recipe, force=IdentityOverwritePolicy.OFF
+    )
+    assert engine.get_callbacks() == ()
+
+    probe = L.Callback()
+    monkeypatch.setattr(engine, "get_callbacks", lambda: (probe,))
+    logger = RecordingLogger()
+    monkeypatch.setattr(engine, "get_logger", lambda: logger)
+    seen: dict[str, object] = {}
+
+    def capture(*, extra_callbacks, **kwargs):
+        del kwargs
+        seen["extra_callbacks"] = extra_callbacks
+
+    monkeypatch.setattr(
+        "dl_toolbox.dl_engine.exp_engine.train_val_engine.train_val_engine.train_val_fit",
+        capture,
+    )
+    engine.train()
+    assert seen["extra_callbacks"] == (probe,)

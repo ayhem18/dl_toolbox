@@ -30,6 +30,7 @@ from dl_toolbox.dl_engine.runs.common.run_trainer import (
     FitError,
     lightning_devices,
     lightning_strategy,
+    parse_extra_callbacks,
     require_single_machine,
 )
 from dl_toolbox.dl_engine.runs.train_val_run.train_val_config import (
@@ -50,6 +51,7 @@ def fit(
     checkpointer: InspectableCheckpointer,
     logger: Logger,
     run_log: RunLogConfig,
+    extra_callbacks: list[L.Callback] | tuple[L.Callback, ...],
 ) -> L.Trainer:
     if not isinstance(net, nn.Module):
         raise TypeError(f"net must be nn.Module, got {type(net)!r}")
@@ -73,6 +75,7 @@ def fit(
         raise TypeError(f"logger must be a dl_toolbox Logger, got {type(logger)!r}")
     if not isinstance(run_log, RunLogConfig):
         raise TypeError(f"run_log must be RunLogConfig, got {type(run_log)!r}")
+    extras = parse_extra_callbacks(extra_callbacks)
 
     val_keys = epoch_metric_keys(metrics.val_metrics, split="val")
     if metrics.monitor.key not in val_keys:
@@ -90,8 +93,11 @@ def fit(
         run_log=run_log,
     )
 
+    # Project callbacks first: on a shared hook they run before the toolbox's
+    # own (a timing probe must see on_validation_end before the checkpoint write).
     callbacks: list[L.Callback] = [
-        InspectableCheckpointCallback(checkpointer=checkpointer)
+        *extras,
+        InspectableCheckpointCallback(checkpointer=checkpointer),
     ]
     if trainer.early_stopping.name == EarlyStoppingConfig.PATIENCE:
         callbacks.append(

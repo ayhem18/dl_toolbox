@@ -3,10 +3,15 @@ from __future__ import annotations
 import inspect
 from pathlib import Path
 
+import lightning as L
 import pytest
 import torch
+from lightning.pytorch.callbacks import EarlyStopping, ModelCheckpoint
 from torch.optim.lr_scheduler import LambdaLR
 
+from dl_toolbox.dl_engine.dl_engine_utils.checkpointing.callback import (
+    InspectableCheckpointCallback,
+)
 from dl_toolbox.dl_engine.loggers.logger import LogExistence, LogStream
 from dl_toolbox.dl_engine.metrics.classification.classification import (
     binary_bce_loss_metric,
@@ -72,6 +77,7 @@ def test_fit_cpu_end_to_end(tmp_path: Path) -> None:
         ),
         logger=logger,
         run_log=run_log(),
+        extra_callbacks=(),
     )
     assert trainer.current_epoch >= 1
     checkpoints = tmp_path / "run" / "checkpoints"
@@ -110,6 +116,7 @@ def test_fit_accumulate_grad_batches_and_live_scheduler(tmp_path: Path) -> None:
         ),
         logger=logger,
         run_log=run_log(),
+        extra_callbacks=(),
     )
     assert trainer.accumulate_grad_batches == 2
     assert logger.setup_calls == [(LogStream.FIT, LogExistence.CREATE)]
@@ -149,4 +156,83 @@ def test_fit_rejects_monitor_missing_from_val_metrics(tmp_path: Path) -> None:
             ),
             logger=RecordingLogger(),
             run_log=run_log(),
+            extra_callbacks=(),
         )
+
+
+class _HookRecorder(L.Callback):
+    def __init__(self) -> None:
+        super().__init__()
+        self.hooks: list[str] = []
+
+    def on_fit_start(self, trainer, pl_module) -> None:
+        del trainer, pl_module
+        self.hooks.append("on_fit_start")
+
+    def on_train_batch_start(self, trainer, pl_module, batch, batch_idx) -> None:
+        del trainer, pl_module, batch, batch_idx
+        self.hooks.append("on_train_batch_start")
+
+    def on_validation_end(self, trainer, pl_module) -> None:
+        del trainer, pl_module
+        self.hooks.append("on_validation_end")
+
+
+def _fit_with_extras(tmp_path: Path, extra_callbacks) -> L.Trainer:
+    specs = [(binary_bce_loss_metric(), (), ("mean",))]
+    model = LinearBinary()
+    loader = binary_loader(n=16, batch_size=8)
+    return fit(
+        net=model,
+        loaders=TrainValLoaders(train=loader, val=loader),
+        steps=steps(),
+        metrics=train_val_metrics(specs),
+        optimization=OptimizationConfig(
+            optimizer=torch.optim.Adam(model.parameters(), lr=0.05),
+            scheduler=OptimizationConfig.ABSENT,
+        ),
+        trainer=cpu_trainer(
+            max_epochs=1,
+            accumulate_grad_batches=1,
+            early_stopping=EarlyStoppingConfig.none(),
+        ),
+        checkpointer=checkpointer(
+            tmp_path / "run",
+            max_epochs=1,
+            monitor_key=loss_monitor_key(split="val"),
+        ),
+        logger=RecordingLogger(),
+        run_log=run_log(),
+        extra_callbacks=extra_callbacks,
+    )
+
+
+def test_fit_runs_extra_callbacks_before_checkpoint_callback(tmp_path: Path) -> None:
+    recorder = _HookRecorder()
+    trainer = _fit_with_extras(tmp_path, (recorder,))
+    assert recorder.hooks[0] == "on_fit_start"
+    assert recorder.hooks.count("on_train_batch_start") == 2
+    assert "on_validation_end" in recorder.hooks
+    callbacks = list(trainer.callbacks)
+    checkpoint_index = next(
+        i
+        for i, cb in enumerate(callbacks)
+        if isinstance(cb, InspectableCheckpointCallback)
+    )
+    assert callbacks.index(recorder) < checkpoint_index
+
+
+@pytest.mark.parametrize(
+    ("extra", "error", "match"),
+    [
+        ([object()], TypeError, r"extra_callbacks\[0\]"),
+        (None, TypeError, "list or tuple"),
+        ((ModelCheckpoint(),), FitError, "Checkpoint"),
+        ((EarlyStopping(monitor="x"),), FitError, "EarlyStopping"),
+    ],
+)
+def test_fit_rejects_illegal_extra_callbacks(
+    tmp_path: Path, extra, error, match
+) -> None:
+    with pytest.raises(error, match=match):
+        _fit_with_extras(tmp_path, extra)
