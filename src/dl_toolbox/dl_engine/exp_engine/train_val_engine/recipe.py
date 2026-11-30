@@ -43,7 +43,9 @@ class FitTrainerDocument(BaseModel):
     max_epochs: int = Field(ge=1)
     accelerator: Literal["gpu", "cpu"]
     devices: int | list[int]
-    precision: int | str
+    # A raw Lightning flag, or a precision object that a project engine resolves
+    # (standards/contract/proposals/precision.md). Default engines reject the object.
+    precision: int | str | dict[str, Any]
     enable_progress_bar: bool
     accumulate_grad_batches: int = Field(ge=1)
 
@@ -166,7 +168,7 @@ class FitRecipe:
         trainer_payload: dict[str, Any],
         accelerator: str,
         devices_field: int | list[int],
-        precision: int | str,
+        precision: int | str | dict[str, Any],
         max_epochs: int,
         accumulate_grad_batches: int,
         enable_progress_bar: bool,

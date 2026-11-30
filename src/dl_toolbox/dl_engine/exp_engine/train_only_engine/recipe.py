@@ -24,7 +24,7 @@ class TrainOnlyRecipe:
         trainer_payload: dict[str, Any],
         accelerator: str,
         devices_field: int | list[int],
-        precision: int | str,
+        precision: int | str | dict[str, Any],
         max_epochs: int,
         accumulate_grad_batches: int,
         enable_progress_bar: bool,
