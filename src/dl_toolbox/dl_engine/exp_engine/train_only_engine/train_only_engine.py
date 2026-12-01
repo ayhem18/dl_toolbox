@@ -18,6 +18,7 @@ from dl_toolbox.dl_engine.dl_engine_utils.checkpointing.checkpointer import (
 )
 from dl_toolbox.dl_engine.dl_engine_utils.checkpointing.types import CheckpointRequest
 from dl_toolbox.dl_engine.exp_engine.process_rank import is_ddp_worker
+from dl_toolbox.dl_engine.exp_engine.runtime_resolution import RuntimeResolutionMixin
 from dl_toolbox.dl_engine.exp_engine.run_occupancy import (
     IdentityOverwritePolicy,
     RunOccupancy,
@@ -46,7 +47,7 @@ from dl_toolbox.dl_engine.runs.train_only_run.train_only_module import (
 )
 
 
-class TrainOnlyEngine(RunOccupancy):
+class TrainOnlyEngine(RunOccupancy, RuntimeResolutionMixin):
     """One process's train-only engine: EnginePurpose plus bound getters.
 
     train() / inspect() are zero-arg. Rank 0 claims occupancy; other ranks

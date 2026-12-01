@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import itertools
-import warnings
 
 import pytest
 import torch
@@ -9,7 +8,6 @@ from pydantic import ValidationError
 
 from dl_toolbox.dl_engine.dl_engine_utils.precision.resolve import (
     PrecisionConfig,
-    PrecisionFallbackWarning,
     PrecisionResolutionError,
     PrecisionTarget,
     ResolvedPrecision,
@@ -18,113 +16,83 @@ from dl_toolbox.dl_engine.dl_engine_utils.precision.resolve import (
 )
 
 MATMULS = ("highest", "high", "medium")
-LEGAL_FAMILIES = ((32, 32), (16, 16), (16, 32))
+MODES = ("fp32", "bf16_mixed", "fp16_mixed", "bf16_true")
 
-# name -> (target, has native bf16 on every device)
+# name -> target
 TARGETS = {
-    "cpu": (PrecisionTarget(accelerator="cpu", device_capabilities=()), True),
-    "v100": (PrecisionTarget(accelerator="gpu", device_capabilities=((7, 0),)), False),
-    "a100": (PrecisionTarget(accelerator="gpu", device_capabilities=((8, 0),)), True),
-    "h100": (PrecisionTarget(accelerator="gpu", device_capabilities=((9, 0),)), True),
-    "rtx3070": (PrecisionTarget(accelerator="gpu", device_capabilities=((8, 6),)), True),
-    "8x_v100": (
-        PrecisionTarget(accelerator="gpu", device_capabilities=((7, 0),) * 8),
-        False,
-    ),
-    "a100_plus_v100": (
-        PrecisionTarget(accelerator="gpu", device_capabilities=((8, 0), (7, 0))),
-        False,
-    ),
+    "cpu": PrecisionTarget(kind="cpu", capability=None),
+    "v100": PrecisionTarget(kind="cuda", capability=(7, 0)),
+    "a100": PrecisionTarget(kind="cuda", capability=(8, 0)),
+    "rtx3070": PrecisionTarget(kind="cuda", capability=(8, 6)),
+    "h100": PrecisionTarget(kind="cuda", capability=(9, 0)),
 }
 
-# The contract table: (compute, storage, native bf16) -> flag, fallback_from;
-# None means PrecisionResolutionError.
+# (mode, target) -> flag, or None for PrecisionResolutionError
 EXPECTED = {
-    (32, 32, True): ("32-true", None),
-    (32, 32, False): ("32-true", None),
-    (16, 16, True): ("bf16-true", None),
-    (16, 16, False): None,
-    (16, 32, True): ("bf16-mixed", None),
-    (16, 32, False): ("16-mixed", "bf16-mixed"),
+    ("fp32", "cpu"): "32-true",
+    ("fp32", "v100"): "32-true",
+    ("fp32", "a100"): "32-true",
+    ("fp32", "rtx3070"): "32-true",
+    ("fp32", "h100"): "32-true",
+    ("bf16_mixed", "cpu"): "bf16-mixed",
+    ("bf16_mixed", "v100"): None,
+    ("bf16_mixed", "a100"): "bf16-mixed",
+    ("bf16_mixed", "rtx3070"): "bf16-mixed",
+    ("bf16_mixed", "h100"): "bf16-mixed",
+    ("bf16_true", "cpu"): "bf16-true",
+    ("bf16_true", "v100"): None,
+    ("bf16_true", "a100"): "bf16-true",
+    ("bf16_true", "rtx3070"): "bf16-true",
+    ("bf16_true", "h100"): "bf16-true",
+    ("fp16_mixed", "cpu"): None,
+    ("fp16_mixed", "v100"): "16-mixed",
+    ("fp16_mixed", "a100"): "16-mixed",
+    ("fp16_mixed", "rtx3070"): "16-mixed",
+    ("fp16_mixed", "h100"): "16-mixed",
 }
 
 
-def _config(compute: int, storage: int, matmul: str) -> PrecisionConfig:
-    return PrecisionConfig.model_validate(
-        {
-            "compute_family": compute,
-            "storage_family": storage,
-            "fp32_matmul_precision": matmul,
-        }
-    )
+def _config(mode: str, matmul: str) -> PrecisionConfig:
+    return PrecisionConfig.model_validate({"mode": mode, "fp32_matmul_precision": matmul})
 
 
-def test_every_legal_config_on_every_target_matches_contract_table() -> None:
-    for (compute, storage), matmul, name in itertools.product(
-        LEGAL_FAMILIES, MATMULS, TARGETS
-    ):
-        target, native = TARGETS[name]
-        expected = EXPECTED[(compute, storage, native)]
-        config = _config(compute, storage, matmul)
-        label = f"{compute}/{storage}/{matmul} on {name}"
+def test_every_mode_on_every_target_matches_table() -> None:
+    for mode, matmul, name in itertools.product(MODES, MATMULS, TARGETS):
+        target = TARGETS[name]
+        expected = EXPECTED[(mode, name)]
+        config = _config(mode, matmul)
+        label = f"{mode}/{matmul} on {name}"
         if expected is None:
-            with pytest.raises(PrecisionResolutionError, match="storage_family to 32"):
+            with pytest.raises(PrecisionResolutionError):
                 resolve_precision(config, target=target)
             continue
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            resolved = resolve_precision(config, target=target)
-        flag, fallback_from = expected
-        assert resolved.lightning_flag == flag, label
-        assert resolved.fallback_from == fallback_from, label
+        resolved = resolve_precision(config, target=target)
+        assert resolved.lightning_flag == expected, label
         assert resolved.fp32_matmul_precision == matmul, label
-        fallback_warnings = [
-            w for w in caught if issubclass(w.category, PrecisionFallbackWarning)
-        ]
-        assert len(fallback_warnings) == (1 if fallback_from else 0), label
 
 
 def test_16_true_is_never_produced() -> None:
-    for (compute, storage), matmul, name in itertools.product(
-        LEGAL_FAMILIES, MATMULS, TARGETS
-    ):
-        target, _ = TARGETS[name]
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", PrecisionFallbackWarning)
-            try:
-                resolved = resolve_precision(_config(compute, storage, matmul), target=target)
-            except PrecisionResolutionError:
-                continue
+    for mode, matmul, name in itertools.product(MODES, MATMULS, TARGETS):
+        try:
+            resolved = resolve_precision(_config(mode, matmul), target=TARGETS[name])
+        except PrecisionResolutionError:
+            continue
         assert resolved.lightning_flag != "16-true"
 
 
-def test_fallback_warning_names_the_scaler_consequences() -> None:
-    target, _ = TARGETS["v100"]
-    with pytest.warns(PrecisionFallbackWarning, match="GradScaler"):
-        resolve_precision(_config(16, 32, "high"), target=target)
-
-
-def test_fp32_compute_with_16_bit_storage_is_rejected() -> None:
-    for matmul in MATMULS:
-        with pytest.raises(ValidationError, match="requires storage_family 32"):
-            _config(32, 16, matmul)
+def test_bf16_on_v100_names_the_fix() -> None:
+    with pytest.raises(PrecisionResolutionError, match="fp16_mixed"):
+        resolve_precision(_config("bf16_mixed", "high"), target=TARGETS["v100"])
 
 
 @pytest.mark.parametrize(
     "payload",
     [
-        {"compute_family": 8, "storage_family": 32, "fp32_matmul_precision": "high"},
-        {"compute_family": 16, "storage_family": 64, "fp32_matmul_precision": "high"},
-        {"compute_family": "16", "storage_family": 32, "fp32_matmul_precision": "high"},
-        {"compute_family": True, "storage_family": 32, "fp32_matmul_precision": "high"},
-        {"compute_family": 16, "storage_family": 32, "fp32_matmul_precision": "low"},
-        {"compute_family": 16, "storage_family": 32},
-        {
-            "compute_family": 16,
-            "storage_family": 32,
-            "fp32_matmul_precision": "high",
-            "precision": "16-mixed",
-        },
+        {"mode": "fp8", "fp32_matmul_precision": "high"},
+        {"mode": "16-true", "fp32_matmul_precision": "high"},
+        {"mode": "bf16_mixed", "fp32_matmul_precision": "low"},
+        {"mode": "bf16_mixed"},
+        {"mode": "bf16_mixed", "fp32_matmul_precision": "high", "storage_family": 16},
     ],
 )
 def test_malformed_config_is_rejected(payload: dict) -> None:
@@ -133,38 +101,38 @@ def test_malformed_config_is_rejected(payload: dict) -> None:
 
 
 def test_config_is_frozen() -> None:
-    config = _config(16, 32, "high")
+    config = _config("bf16_mixed", "high")
     with pytest.raises(ValidationError):
-        config.storage_family = 16  # type: ignore[misc]
+        config.mode = "fp32"  # type: ignore[misc]
 
 
 @pytest.mark.parametrize(
-    ("accelerator", "capabilities", "error"),
+    ("kind", "capability", "error"),
     [
-        ("tpu", (), ValueError),
-        ("cpu", ((8, 0),), ValueError),
-        ("gpu", (), ValueError),
-        ("gpu", [(8, 0)], TypeError),
-        ("gpu", ((8,),), TypeError),
-        ("gpu", ((8, -1),), ValueError),
-        ("gpu", ((True, 0),), ValueError),
+        ("tpu", None, ValueError),
+        ("cpu", (8, 0), ValueError),
+        ("cuda", None, TypeError),
+        ("cuda", (8,), TypeError),
+        ("cuda", (8, -1), ValueError),
+        ("cuda", (True, 0), ValueError),
     ],
 )
-def test_malformed_target_is_rejected(accelerator, capabilities, error) -> None:
+def test_malformed_target_is_rejected(kind, capability, error) -> None:
     with pytest.raises(error):
-        PrecisionTarget(accelerator=accelerator, device_capabilities=capabilities)
+        PrecisionTarget(kind=kind, capability=capability)
 
 
-def test_cpu_target_from_devices_reads_nothing() -> None:
-    target = PrecisionTarget.from_devices(accelerator="cpu", devices=())
-    assert target.device_capabilities == ()
+def test_cpu_target_from_device_needs_no_cuda() -> None:
+    target = PrecisionTarget.from_device(torch.device("cpu"))
+    assert target.kind == "cpu"
     assert target.has_native_bf16() is True
+    assert target.has_fp16_tensor_cores() is False
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
-def test_gpu_target_from_devices_reads_capability() -> None:
-    target = PrecisionTarget.from_devices(accelerator="gpu", devices=(0,))
-    assert target.device_capabilities == (torch.cuda.get_device_capability(0),)
+def test_gpu_target_from_device_reads_capability() -> None:
+    target = PrecisionTarget.from_device(torch.device("cuda", 0))
+    assert target.capability == torch.cuda.get_device_capability(0)
 
 
 def test_apply_sets_the_torch_global() -> None:
@@ -172,11 +140,7 @@ def test_apply_sets_the_torch_global() -> None:
     try:
         for matmul in MATMULS:
             apply_fp32_matmul_precision(
-                ResolvedPrecision(
-                    lightning_flag="32-true",
-                    fp32_matmul_precision=matmul,
-                    fallback_from=None,
-                )
+                ResolvedPrecision(lightning_flag="32-true", fp32_matmul_precision=matmul)
             )
             assert torch.get_float32_matmul_precision() == matmul
     finally:
@@ -184,8 +148,7 @@ def test_apply_sets_the_torch_global() -> None:
 
 
 def test_resolve_rejects_raw_values() -> None:
-    target, _ = TARGETS["a100"]
     with pytest.raises(TypeError):
-        resolve_precision("bf16-mixed", target=target)  # type: ignore[arg-type]
+        resolve_precision("bf16-mixed", target=TARGETS["a100"])  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        resolve_precision(_config(16, 32, "high"), target="a100")  # type: ignore[arg-type]
+        resolve_precision(_config("bf16_mixed", "high"), target="a100")  # type: ignore[arg-type]

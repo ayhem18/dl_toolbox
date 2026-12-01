@@ -24,10 +24,11 @@ _STARTING = {
         "max_epochs": 2,
         "accelerator": "gpu",
         "devices": 1,
-        "precision": 16,
         "enable_progress_bar": True,
         "accumulate_grad_batches": 1,
     },
+    "precision": {"mode": "bf16_mixed", "fp32_matmul_precision": "medium"},
+    "batch_size": {"fixed_batch_size_single_device": 4, "memory_budget_gb": -1.0},
     "checkpoint_policy": {"save_top_k": 1, "save_last": False},
     "early_stopping": {"name": "none"},
     "logger": {

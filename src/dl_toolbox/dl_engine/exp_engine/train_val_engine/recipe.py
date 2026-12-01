@@ -19,6 +19,8 @@ from dl_toolbox.dl_engine.dl_engine_utils.checkpointing.types import (
     CheckpointPolicy,
     CheckpointRequest,
 )
+from dl_toolbox.dl_engine.dl_engine_utils.batch_size.config import BatchSizeConfig
+from dl_toolbox.dl_engine.dl_engine_utils.precision.resolve import PrecisionConfig
 from dl_toolbox.dl_engine.runs.common.run_config import EarlyStoppingConfig
 from dl_toolbox.project_layout.project_layout import ProjectLayout, TrackingBackend
 
@@ -29,6 +31,8 @@ FIT_RECIPE_KEYS = (
     "run_group",
     "seed",
     "trainer",
+    "precision",
+    "batch_size",
     "checkpoint_policy",
     "early_stopping",
     "logger",
@@ -43,9 +47,7 @@ class FitTrainerDocument(BaseModel):
     max_epochs: int = Field(ge=1)
     accelerator: Literal["gpu", "cpu"]
     devices: int | list[int]
-    # A raw Lightning flag, or a precision object that a project engine resolves
-    # (standards/contract/proposals/precision.md). Default engines reject the object.
-    precision: int | str | dict[str, Any]
+    # precision and batch_size are top-level recipe sections, not trainer fields.
     enable_progress_bar: bool
     accumulate_grad_batches: int = Field(ge=1)
 
@@ -168,7 +170,10 @@ class FitRecipe:
         trainer_payload: dict[str, Any],
         accelerator: str,
         devices_field: int | list[int],
-        precision: int | str | dict[str, Any],
+        precision_config: PrecisionConfig,
+        precision_payload: dict[str, Any],
+        batch_size_config: BatchSizeConfig,
+        batch_size_payload: dict[str, Any],
         max_epochs: int,
         accumulate_grad_batches: int,
         enable_progress_bar: bool,
@@ -186,7 +191,10 @@ class FitRecipe:
         self.trainer_payload = trainer_payload
         self.accelerator = accelerator
         self.devices_field = devices_field
-        self.precision = precision
+        self.precision_config = precision_config
+        self.precision_payload = precision_payload
+        self.batch_size_config = batch_size_config
+        self.batch_size_payload = batch_size_payload
         self.max_epochs = max_epochs
         self.accumulate_grad_batches = accumulate_grad_batches
         self.enable_progress_bar = enable_progress_bar
@@ -204,6 +212,8 @@ class FitRecipe:
             "experiment_config": self.experiment_config,
             "seed": self.seed,
             "trainer": self.trainer_payload,
+            "precision": self.precision_payload,
+            "batch_size": self.batch_size_payload,
             "checkpoint_policy": self.checkpoint_policy_payload,
             "early_stopping": self.early_stopping_payload,
         }
@@ -226,6 +236,14 @@ def parse_fit_recipe(
     except ValidationError as exc:
         raise ValueError(f"fit recipe trainer: {exc}") from exc
     _require_trainer_devices(trainer)
+    try:
+        precision_config = PrecisionConfig.model_validate(payload["precision"])
+    except ValidationError as exc:
+        raise ValueError(f"fit recipe precision: {exc}") from exc
+    try:
+        batch_size_config = BatchSizeConfig.model_validate(payload["batch_size"])
+    except ValidationError as exc:
+        raise ValueError(f"fit recipe batch_size: {exc}") from exc
     try:
         checkpoint_policy = CheckpointPolicy.model_validate(payload["checkpoint_policy"])
     except ValidationError as exc:
@@ -256,7 +274,10 @@ def parse_fit_recipe(
         trainer_payload=trainer_payload,
         accelerator=trainer.accelerator,
         devices_field=trainer.devices,
-        precision=trainer.precision,
+        precision_config=precision_config,
+        precision_payload=precision_config.model_dump(mode="json"),
+        batch_size_config=batch_size_config,
+        batch_size_payload=batch_size_config.model_dump(mode="json"),
         max_epochs=trainer.max_epochs,
         accumulate_grad_batches=trainer.accumulate_grad_batches,
         enable_progress_bar=trainer.enable_progress_bar,

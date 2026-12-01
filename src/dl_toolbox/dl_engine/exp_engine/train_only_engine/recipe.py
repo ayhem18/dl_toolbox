@@ -24,7 +24,10 @@ class TrainOnlyRecipe:
         trainer_payload: dict[str, Any],
         accelerator: str,
         devices_field: int | list[int],
-        precision: int | str | dict[str, Any],
+        precision_config: object,
+        precision_payload: dict[str, Any],
+        batch_size_config: object,
+        batch_size_payload: dict[str, Any],
         max_epochs: int,
         accumulate_grad_batches: int,
         enable_progress_bar: bool,
@@ -42,7 +45,10 @@ class TrainOnlyRecipe:
         self.trainer_payload = trainer_payload
         self.accelerator = accelerator
         self.devices_field = devices_field
-        self.precision = precision
+        self.precision_config = precision_config
+        self.precision_payload = precision_payload
+        self.batch_size_config = batch_size_config
+        self.batch_size_payload = batch_size_payload
         self.max_epochs = max_epochs
         self.accumulate_grad_batches = accumulate_grad_batches
         self.enable_progress_bar = enable_progress_bar
@@ -60,6 +66,8 @@ class TrainOnlyRecipe:
             "experiment_config": self.experiment_config,
             "seed": self.seed,
             "trainer": self.trainer_payload,
+            "precision": self.precision_payload,
+            "batch_size": self.batch_size_payload,
             "checkpoint_policy": self.checkpoint_policy_payload,
             "early_stopping": self.early_stopping_payload,
         }
@@ -82,7 +90,10 @@ def _from_fit_recipe(fit: FitRecipe) -> TrainOnlyRecipe:
         trainer_payload=fit.trainer_payload,
         accelerator=fit.accelerator,
         devices_field=fit.devices_field,
-        precision=fit.precision,
+        precision_config=fit.precision_config,
+        precision_payload=fit.precision_payload,
+        batch_size_config=fit.batch_size_config,
+        batch_size_payload=fit.batch_size_payload,
         max_epochs=fit.max_epochs,
         accumulate_grad_batches=fit.accumulate_grad_batches,
         enable_progress_bar=fit.enable_progress_bar,

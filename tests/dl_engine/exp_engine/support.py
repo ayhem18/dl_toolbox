@@ -69,10 +69,11 @@ def cpu_fit_payload(
             "max_epochs": max_epochs,
             "accelerator": "cpu",
             "devices": [],
-            "precision": 32,
             "enable_progress_bar": False,
             "accumulate_grad_batches": 1,
         },
+        "precision": {"mode": "fp32", "fp32_matmul_precision": "high"},
+        "batch_size": {"fixed_batch_size_single_device": 8, "memory_budget_gb": -1.0},
         "checkpoint_policy": {"save_top_k": -1, "save_last": True},
         "early_stopping": {"name": "none"},
         "logger": logger,
@@ -116,19 +117,34 @@ def inspect_payload(*, selector: str = "last") -> dict[str, Any]:
 
 
 class LinearBinaryExperiment:
-    def build_fit(self, experiment_config: dict[str, Any], *, project_root: Directory) -> TrainValFitParts:
+    def build_net_optimization(
+        self, experiment_config: dict[str, Any], *, project_root: Directory
+    ) -> tuple[LinearBinary, OptimizationConfig]:
         del experiment_config, project_root
         net = LinearBinary()
-        loader = binary_loader(n=32, batch_size=8)
+        return net, OptimizationConfig(
+            optimizer=torch.optim.Adam(net.parameters(), lr=0.05),
+            scheduler=OptimizationConfig.ABSENT,
+        )
+
+    def largest_input_shape(
+        self, experiment_config: dict[str, Any], *, project_root: Directory
+    ) -> tuple[int, ...]:
+        del experiment_config, project_root
+        return (8, 2)
+
+    def build_fit(
+        self, experiment_config: dict[str, Any], *, project_root: Directory, batch_size: int
+    ) -> TrainValFitParts:
+        del experiment_config
+        net, optimization = self.build_net_optimization({}, project_root=project_root)
+        loader = binary_loader(n=32, batch_size=batch_size)
         return TrainValFitParts(
             net=net,
             loaders=TrainValLoaders(train=loader, val=loader),
             steps=steps(),
             metrics=train_val_metrics(binary_specs()),
-            optimization=OptimizationConfig(
-                optimizer=torch.optim.Adam(net.parameters(), lr=0.05),
-                scheduler=OptimizationConfig.ABSENT,
-            ),
+            optimization=optimization,
         )
 
     def build_eval(

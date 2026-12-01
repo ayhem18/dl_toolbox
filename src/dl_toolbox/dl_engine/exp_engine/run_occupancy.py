@@ -170,8 +170,7 @@ class RunOccupancy(ABC):
         index: Directory,
         name: str,
         configuration_hash: str,
-        payload: Mapping[str, object],
-    ) -> None:
+        payload: Mapping[str, object]) -> None:
         artifacts = self.get_artifacts_directory()
         if artifacts.spec == DirectorySpec.EXISTS:
             raise FileExistsError(

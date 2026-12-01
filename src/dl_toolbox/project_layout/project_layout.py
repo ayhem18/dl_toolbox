@@ -42,6 +42,7 @@ from dl_toolbox.remote_store.credentials import blank_credential_document
 if TYPE_CHECKING:
     from dl_toolbox.remote_store.project_mirror import ProjectRemoteMirror
 from dl_toolbox.project_layout.names import (
+    BATCH_SIZE_INDEX_DIRNAME,
     CHECKPOINT_CONFIG_FILENAME,
     DEFAULT_CHECKPOINT_CONFIG,
     DEFAULT_IDENTITY_CONFIG,
@@ -408,6 +409,15 @@ class ProjectLayout:
             root=self._root,
             relative_path=STORAGE_DIRNAME,
             policy=DirectoryParsePolicy.MUST_EXIST,
+        )
+
+    def batch_size_index(self) -> Directory:
+        """Project-level cache: one JSON per batch-size fingerprint. Created on write."""
+        relative = _join_relative((STORAGE_DIRNAME, BATCH_SIZE_INDEX_DIRNAME))
+        return Directory.from_under(
+            root=self._root,
+            relative_path=relative,
+            policy=DirectoryParsePolicy.CREATE,
         )
 
     def remote_mirror(self) -> ProjectRemoteMirror:

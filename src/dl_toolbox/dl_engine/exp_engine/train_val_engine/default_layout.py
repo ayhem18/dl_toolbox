@@ -40,6 +40,9 @@ from dl_toolbox.dl_engine.exp_engine.train_val_engine.recipe import (
     parse_fit_recipe,
     parse_inspect_recipe,
 )
+from dl_toolbox.dl_engine.dl_engine_utils.precision.resolve import (
+    apply_fp32_matmul_precision,
+)
 from dl_toolbox.dl_engine.exp_engine.train_val_engine.train_val_engine import (
     EnginePurpose,
     TrainValEngine,
@@ -104,6 +107,7 @@ class DefaultLayoutTrainValEngine(TrainValEngine):
         self._fit_parts: TrainValFitParts | None = None
         self._eval_parts: TrainValEvalParts | None = None
         self._trainer_config: TrainerConfig | None = None
+        self._devices_strategy: tuple[tuple[int, ...], str] | None = None
         self._payload_directory: Directory | None = None
         if self._purpose == EnginePurpose.FIT:
             require_exact_keys(
@@ -169,6 +173,48 @@ class DefaultLayoutTrainValEngine(TrainValEngine):
     def get_net(self) -> nn.Module:
         return self._require_fit_parts().net
 
+    def build_model_and_optimizer(self) -> tuple[nn.Module, object]:
+        net, optimization = self._experiment.build_net_optimization(
+            self._fit_recipe.experiment_config, project_root=self._layout.root
+        )
+        if not isinstance(net, nn.Module):
+            raise TypeError(f"build_net_optimization net must be nn.Module, got {type(net)!r}")
+        if not isinstance(optimization, OptimizationConfig):
+            raise TypeError(
+                "build_net_optimization optimization must be OptimizationConfig, "
+                f"got {type(optimization)!r}"
+            )
+        return net, optimization.optimizer
+
+    def get_largest_input_shape(self) -> tuple[int, ...]:
+        shape = self._experiment.largest_input_shape(
+            self._fit_recipe.experiment_config, project_root=self._layout.root
+        )
+        return tuple(int(dim) for dim in shape)
+
+    def get_precision_config(self):
+        return self._fit_recipe.precision_config
+
+    def get_batch_size_config(self):
+        return self._fit_recipe.batch_size_config
+
+    def get_resolution_device(self) -> torch.device:
+        devices, _ = self._resolved_devices()
+        if self._fit_recipe.accelerator == "cpu":
+            return torch.device("cpu")
+        return torch.device("cuda", devices[0])
+
+    def get_batch_size_index(self) -> Directory:
+        return self._layout.batch_size_index()
+
+    def _resolved_devices(self) -> tuple[tuple[int, ...], str]:
+        if self._devices_strategy is None:
+            self._devices_strategy = devices_and_strategy(
+                accelerator=self._fit_recipe.accelerator,
+                devices_field=self._fit_recipe.devices_field,
+            )
+        return self._devices_strategy
+
     def get_loaders(self) -> TrainValLoaders:
         self._require_purpose(EnginePurpose.FIT)
         return self._require_fit_parts().loaders
@@ -187,15 +233,18 @@ class DefaultLayoutTrainValEngine(TrainValEngine):
     def get_trainer(self) -> TrainerConfig:
         if self._trainer_config is None:
             recipe = self._fit_recipe
-            devices, strategy = devices_and_strategy(
-                accelerator=recipe.accelerator,
-                devices_field=recipe.devices_field,
-            )
+            devices, strategy = self._resolved_devices()
+            if self._purpose == EnginePurpose.FIT:
+                resolved = self.resolve_precision()
+                apply_fp32_matmul_precision(resolved)
+                flag = resolved.lightning_flag
+            else:
+                flag = "32-true"  # inspect runs no Lightning fit; precision is moot
             self._trainer_config = TrainerConfig(
                 accelerator=recipe.accelerator,
                 devices=devices,
                 strategy=strategy,
-                precision=recipe.precision,
+                precision=flag,
                 max_epochs=recipe.max_epochs,
                 accumulate_grad_batches=recipe.accumulate_grad_batches,
                 enable_progress_bar=recipe.enable_progress_bar,
@@ -317,6 +366,7 @@ class DefaultLayoutTrainValEngine(TrainValEngine):
             parts = self._experiment.build_fit(
                 self._fit_recipe.experiment_config,
                 project_root=self._layout.root,
+                batch_size=self.get_batch_size(),
             )
             if not isinstance(parts, TrainValFitParts):
                 raise TypeError(
@@ -388,4 +438,8 @@ def _bind_experiment(experiment: object) -> object:
         raise TypeError("experiment must have build_fit")
     if not callable(getattr(bound, "build_eval", None)):
         raise TypeError("experiment must have build_eval")
+    if not callable(getattr(bound, "build_net_optimization", None)):
+        raise TypeError("experiment must have build_net_optimization")
+    if not callable(getattr(bound, "largest_input_shape", None)):
+        raise TypeError("experiment must have largest_input_shape")
     return bound

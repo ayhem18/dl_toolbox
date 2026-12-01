@@ -101,6 +101,8 @@ def test_get_trainer_converts_count(
         payload=gpu_fit_payload(name="gpu_run", devices=2, seed=1),
     )
     layout = layout_from_root(root, name="proj_gpu", backend="tensorboard")
+    monkeypatch.setattr("torch.cuda.is_available", lambda: True)
+    monkeypatch.setattr("torch.cuda.get_device_capability", lambda device=None: (8, 0))
     engine = DefaultLayoutTrainValEngine(
         purpose=EnginePurpose.FIT,
         layout=layout,

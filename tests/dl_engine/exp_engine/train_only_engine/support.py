@@ -30,21 +30,34 @@ from tests.dl_engine.runs.support import (
 
 
 class LinearBinaryTrainOnlyExperiment:
-    def build_train_only(
+    def build_net_optimization(
         self, experiment_config: dict[str, Any], *, project_root: Directory
-    ) -> TrainOnlyFitParts:
+    ) -> tuple[LinearBinary, OptimizationConfig]:
         del experiment_config, project_root
         net = LinearBinary()
-        loader = binary_loader(n=32, batch_size=8)
+        return net, OptimizationConfig(
+            optimizer=torch.optim.Adam(net.parameters(), lr=0.05),
+            scheduler=OptimizationConfig.ABSENT,
+        )
+
+    def largest_input_shape(
+        self, experiment_config: dict[str, Any], *, project_root: Directory
+    ) -> tuple[int, ...]:
+        del experiment_config, project_root
+        return (8, 2)
+
+    def build_train_only(
+        self, experiment_config: dict[str, Any], *, project_root: Directory, batch_size: int
+    ) -> TrainOnlyFitParts:
+        del experiment_config
+        net, optimization = self.build_net_optimization({}, project_root=project_root)
+        loader = binary_loader(n=32, batch_size=batch_size)
         return TrainOnlyFitParts(
             net=net,
             loaders=TrainOnlyLoaders(train=loader),
             steps=steps(),
             metrics=train_only_metrics(binary_specs()),
-            optimization=OptimizationConfig(
-                optimizer=torch.optim.Adam(net.parameters(), lr=0.05),
-                scheduler=OptimizationConfig.ABSENT,
-            ),
+            optimization=optimization,
         )
 
     def build_eval(

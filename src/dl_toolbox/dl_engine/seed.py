@@ -29,8 +29,8 @@ def seed_everything(seed: int = 69) -> None:
         )
         os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":16:8"
 
-    if "cuda" in get_default_device():
-        torch.set_float32_matmul_precision("medium")
+    # fp32 matmul precision is owned by the precision config
+    # (dl_engine_utils/precision/resolve.apply_fp32_matmul_precision), not seeding.
 
 
 def set_worker_seed(_, seed: int = 69) -> None:

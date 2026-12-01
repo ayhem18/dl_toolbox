@@ -4,9 +4,6 @@
 
 The main objective is not only to check whether code runs, but to build a testing culture that gives high confidence in:
 
-- endpoint behavior
-- database side effects
-- object storage side effects
 - duplicate-handling logic
 - correctness across many different inputs and scenarios
 
@@ -18,9 +15,6 @@ The primary purpose of tests is to verify that the system produces the correct o
 
 This means tests should check:
 
-- returned API responses
-- database state
-- object storage state
 - duplicate handling behavior
 - failure behavior under bad inputs or infrastructure errors
 
@@ -43,11 +37,6 @@ Why:
 - it gives more confidence that the test is validating externally meaningful behavior
 - it makes refactoring easier because tests stay tied to contract, not implementation details
 
-Examples:
-
-- if two uploads contain identical PDF bytes, the expected output is that they resolve to the same `document_id`
-- if a non-PDF file is uploaded, the expected output is a client error and no database row
-- if a new document is uploaded successfully, the expected output is one DB row and one stored object
 
 ### 3. Core Tenet: Elevate Looping and Randomization as First-Class Assertions
 
@@ -57,7 +46,7 @@ To prevent tests from being brittle or limited to a single hardcoded path, tests
 
 - **Deterministic random generators (with fixed seeds):** ensures reproducibility while expanding the testing space across multiple execution scenarios.
 - **Repeated, randomized loop trials:** loops over multiple generated data combinations, verifying that correctness holds globally under any valid state structure.
-- **Randomized state configurations:** generate arbitrary variations of database rows (such as page rendering states, processing statuses, or sorting properties) to ensure that the logic behaves predictably even with chaotic data configurations.
+- **Randomized state configurations:** generate arbitrary variations of the state
 
 This is highly effective for:
 
